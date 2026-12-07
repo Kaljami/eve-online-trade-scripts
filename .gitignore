@@ -122,6 +122,7 @@ celerybeat.pid
 # Environments
 .env
 scanner.env
+docker.env
 appdata/
 .venv
 env/
@@ -161,39 +162,26 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+# Local data written by the programs (relative to the repository root)
+cache/
+logs/
+exports/
+sessions/
+sessions_stats/
+static/
+contract_ignore_list.yaml
+session_data.json
+result.json
+
+# Personal keys and notes
+keys*.txt
+temp_scopes.txt
+influxdb*_settings.txt
+
+# Notebooks, experiments and old data
+scratch/
+*.ipynb
 *.pkl
 *.csv
-typeIDs.yaml
-keys.txt
-*_test*.py
-*_test*.ipynb
-result.json
-cache/*
-session_data.json
-exports/
-render/output.html
-sessions/*
-sessions_stats/*
-keys_all_scopes.txt
-temp_scopes.txt
 *.xlsx
-test_ifdb.ipynb
-test_influxbd.py
-influxdb_settings.txt
-influxdb_v1_settings.txt
-static/categoryIDs.yaml
-static/groupIDs.yaml
-static/typeIDs.json
-static/typeMaterials.json
-static/typeMaterials.yaml
-static/types.en-us.yaml
-static/types.en-us.json
-static/types_packaged_volumes.json
-cron_runner*.sh
-logs/*
-templates/*
-docker-compose copy.yaml
 *.tar.bz2
-data_retrieval/latest_contracts/meta.json
-latest_contracts/meta.json
-contract_ignore_list.yaml

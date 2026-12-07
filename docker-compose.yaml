@@ -1,32 +1,62 @@
-name: eve-contract-scanner
+# One image runs every program. Start the default stack with:
+#   docker compose --env-file docker.env up -d --build
+# Personal jobs that need SSO tokens in ${APPDATA_PATH}/sessions_stats are opt-in:
+#   docker compose --env-file docker.env --profile personal up -d
+name: eve-trade
 
 x-app: &app
-  image: eve-contract-scanner:local
+  image: eve-trade:local
   pull_policy: never
+  init: true
   environment: &app-environment
     mysql_host: database
     mysql_user: scanner
-    mysql_password: ${SCANNER_DB_PASSWORD:?Set SCANNER_DB_PASSWORD in scanner.env}
+    mysql_password: ${SCANNER_DB_PASSWORD:?Set SCANNER_DB_PASSWORD in docker.env}
     mysql_database: eve_data
     mysql_database_fuzzworks: fuzz
     redis_host: redis
     CONTRACT_SCANNER_PUBLIC_MARKETS: "true"
+    discord_webhook_url: ${SCANNER_DISCORD_WEBHOOK_URL:-}
+    discord_sender_name: ${SCANNER_DISCORD_SENDER_NAME:-EVE Trade}
+    discord_sender_icon_url: ${SCANNER_DISCORD_ICON_URL:-}
     TZ: UTC
-  init: true
+  volumes: &app-volumes
+    - ${APPDATA_PATH:-./appdata}/static:/app/static
+    - ${APPDATA_PATH:-./appdata}/cache:/app/cache
+    - ${APPDATA_PATH:-./appdata}/logs:/app/logs
+
+x-after-setup: &after-setup
+  setup:
+    condition: service_completed_successfully
+  database:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
+x-personal-environment: &personal-environment
+  <<: *app-environment
+  EVE_CLIENT_ID: ${EVE_CLIENT_ID:-}
+  EVE_CLIENT_SECRET: ${EVE_CLIENT_SECRET:-}
+
+x-personal-volumes: &personal-volumes
+  - ${APPDATA_PATH:-./appdata}/static:/app/static
+  - ${APPDATA_PATH:-./appdata}/cache:/app/cache
+  - ${APPDATA_PATH:-./appdata}/logs:/app/logs
+  - ${APPDATA_PATH:-./appdata}/sessions_stats:/app/sessions_stats
 
 services:
   database:
     image: mariadb:11.4
     restart: unless-stopped
     environment:
-      MARIADB_ROOT_PASSWORD: ${SCANNER_DB_ROOT_PASSWORD:?Set SCANNER_DB_ROOT_PASSWORD in scanner.env}
+      MARIADB_ROOT_PASSWORD: ${SCANNER_DB_ROOT_PASSWORD:?Set SCANNER_DB_ROOT_PASSWORD in docker.env}
       MARIADB_DATABASE: eve_data
       MARIADB_USER: scanner
-      MARIADB_PASSWORD: ${SCANNER_DB_PASSWORD:?Set SCANNER_DB_PASSWORD in scanner.env}
+      MARIADB_PASSWORD: ${SCANNER_DB_PASSWORD:?Set SCANNER_DB_PASSWORD in docker.env}
       TZ: UTC
     volumes:
       - ${APPDATA_PATH:-./appdata}/mysql:/var/lib/mysql
-      - ./containerization/contract-scanner/databases.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+      - ./docker/sql/databases.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
@@ -45,66 +75,88 @@ services:
       timeout: 5s
       retries: 10
 
+  # Creates the schema and static data, then exits. Everything else waits for it.
   setup:
     <<: *app
     build:
       context: .
-      dockerfile: containerization/contract-scanner/Dockerfile
+      dockerfile: docker/Dockerfile
     restart: "no"
-    command: ["python", "containerization/contract-scanner/service.py", "setup"]
+    command: ["python", "-m", "eve_trade.jobs", "setup"]
     depends_on:
       database:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ${APPDATA_PATH:-./appdata}/static:/app/static
-      - ${APPDATA_PATH:-./appdata}/cache:/app/cache
-      - ${APPDATA_PATH:-./appdata}/logs:/app/logs
 
   scanner:
     <<: *app
     restart: unless-stopped
     stop_grace_period: 30s
+    command: ["python", "-m", "eve_trade.jobs", "contract-scan", "--loop", "${SCAN_INTERVAL_SECONDS:-600}"]
     environment:
       <<: *app-environment
-      SCAN_INTERVAL_SECONDS: ${SCAN_INTERVAL_SECONDS:-600}
       SCANNER_REGIONS: ${SCANNER_REGIONS:-}
       MINIMUM_PROFIT_PERCENTAGE: ${MINIMUM_PROFIT_PERCENTAGE:-25}
       GOOD_PROFIT_PERCENTAGE: ${GOOD_PROFIT_PERCENTAGE:-40}
       MINIMUM_PROFIT_ABSOLUTE: ${MINIMUM_PROFIT_ABSOLUTE:-50000000}
       GOOD_PROFIT_ABSOLUTE: ${GOOD_PROFIT_ABSOLUTE:-1000000000}
-      discord_webhook_url: ${SCANNER_DISCORD_WEBHOOK_URL:-}
       discord_contract_notification_tag_id: ${SCANNER_DISCORD_TAG_ID:-}
-      discord_sender_name: ${SCANNER_DISCORD_SENDER_NAME:-EVE Contract Scanner}
-      discord_sender_icon_url: ${SCANNER_DISCORD_ICON_URL:-}
       ignore_list_path: /app/config/ignore-list.yaml
-    depends_on:
-      setup:
-        condition: service_completed_successfully
-      database:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    depends_on: *after-setup
     volumes:
       - ${APPDATA_PATH:-./appdata}/static:/app/static
       - ${APPDATA_PATH:-./appdata}/cache:/app/cache
       - ${APPDATA_PATH:-./appdata}/logs:/app/logs
-      - ./containerization/contract-scanner/ignore-list.yaml:/app/config/ignore-list.yaml:ro
+      - ./docker/ignore-list.yaml:/app/config/ignore-list.yaml:ro
 
-  browser:
+  # Appraisal (/appraisal), contract browser (/contracts) and hauling (/hauling).
+  # One worker so the hauling app's in-memory market cache is shared; threads handle concurrency.
+  web:
     <<: *app
     restart: unless-stopped
-    command: ["gunicorn", "--bind", "0.0.0.0:5003", "--workers", "2", "--access-logfile", "-", "--error-logfile", "-", "contract_browser:app"]
+    command: ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "8", "--timeout", "300",
+              "--access-logfile", "-", "--error-logfile", "-", "eve_trade.web:app"]
     ports:
-      - "${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-5003}:5003"
-    depends_on:
-      setup:
-        condition: service_completed_successfully
-      database:
-        condition: service_healthy
+      - "${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-5003}:5000"
+    depends_on: *after-setup
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5003/healthz', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/contracts/healthz', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  statistics:
+    <<: *app
+    profiles: [personal]
+    restart: unless-stopped
+    command: ["python", "-m", "eve_trade.jobs", "statistics", "--loop", "${STATISTICS_INTERVAL_SECONDS:-3600}",
+              "--retries", "3", "--retry-delay", "10"]
+    environment:
+      <<: *personal-environment
+      stats_mysql_host: ${STATS_MYSQL_HOST:-}
+      stats_mysql_user: ${STATS_MYSQL_USER:-}
+      stats_mysql_password: ${STATS_MYSQL_PASSWORD:-}
+      stats_mysql_database: ${STATS_MYSQL_DATABASE:-}
+      influxdb_host: ${INFLUXDB_HOST:-}
+      influxdb_port: ${INFLUXDB_PORT:-8086}
+      influxdb_database: ${INFLUXDB_DATABASE:-}
+    depends_on: *after-setup
+    volumes: *personal-volumes
+
+  asset-watch:
+    <<: *app
+    profiles: [personal]
+    restart: unless-stopped
+    command: ["python", "-m", "eve_trade.jobs", "asset-watch", "--loop", "${ASSET_WATCH_INTERVAL_SECONDS:-3600}",
+              "--retries", "3", "--retry-delay", "10"]
+    environment:
+      <<: *personal-environment
+      ASSET_WATCH_WEBHOOK_URL: ${ASSET_WATCH_WEBHOOK_URL:-}
+      ASSET_WATCH_SESSIONS: ${ASSET_WATCH_SESSIONS:-}
+      ASSET_WATCH_HISTORY_DAYS: ${ASSET_WATCH_HISTORY_DAYS:-30}
+      ASSET_WATCH_THRESHOLD_PCT: ${ASSET_WATCH_THRESHOLD_PCT:-15}
+      ASSET_WATCH_MIN_VALUE: ${ASSET_WATCH_MIN_VALUE:-100000000}
+      ASSET_WATCH_REPEAT_HOURS: ${ASSET_WATCH_REPEAT_HOURS:-24}
+    depends_on: *after-setup
+    volumes: *personal-volumes

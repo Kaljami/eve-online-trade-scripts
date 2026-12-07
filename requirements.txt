@@ -1,22 +1,2 @@
-aiohttp
-pandas
-pynput
-pyperclip
-PyYAML
-recordclass
-Requests
-requests_oauthlib
-requests_client
-influxdb_client
-mysql-connector-python
-python-dotenv
-sqlalchemy
-pymysql
-discord
-asyncio
-nest_asyncio
-tqdm
-redis
-numpy
-flask
-sqlparse
+# Local development install (CLI, web apps, jobs and tests). Docker installs from pyproject.toml.
+-e .[all]

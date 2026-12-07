@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Hauling | EVE Online</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='hauling.css') }}">
+  <script defer src="{{ url_for('static', filename='hauling.js') }}"></script>
+</head>
+<body data-api-root="{{ request.script_root }}/api">
+<main>
+  <header>
+    <p class="eyebrow">EVE ONLINE / MARKET TOOLS</p>
+    <h1>Market Hauling</h1>
+    <p>Find profitable station-to-station hauls across the regions you trade in.</p>
+  </header>
+  <section class="panel" aria-labelledby="scan-title">
+    <h2 id="scan-title">Configure scan</h2>
+    <form id="scan">
+      <div class="region-picker">
+        <div class="region-toolbar">
+          <label for="region-search">Find regions
+            <input id="region-search" type="search" placeholder="Search by region name" autocomplete="off">
+          </label>
+          <label class="bulk-choice"><input id="select-all-regions" type="checkbox" disabled> Select all regions</label>
+          <span id="region-count" class="muted" aria-live="polite">Loading regions&hellip;</span>
+        </div>
+        <div id="region-list"></div>
+      </div>
+      <div class="settings">
+        <label>Resale method
+          <select id="mode">
+            <option value="buy">Fill existing buy orders</option>
+            <option value="sell">List a new sell order</option>
+          </select>
+        </label>
+        <label>Item (optional)
+          <input id="item" type="search" maxlength="100" placeholder="Item name or type ID">
+        </label>
+        <label id="destination-setting" hidden>Sell-order trade hub
+          <select id="destination" disabled required>
+            {% for system_id, (name, region_id, station_id) in trade_hubs.items() %}
+            <option value="{{ system_id }}" data-region="{{ region_id }}"{% if system_id == default_destination %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="numbers">
+          <label>Min. margin (%) <input id="margin" type="number" min="0" max="100000" step="any" value="10" required></label>
+          <label>Min. ISK/m&sup3; <input id="density" type="number" min="0" max="1000000000000" step="any" value="1000" required></label>
+          <label>Resale costs (%) <input id="fees" type="number" min="0" max="99" step="any" value="2.25" required></label>
+          <label id="history-setting" hidden>History days <input id="days" type="number" min="1" max="90" value="14" required disabled></label>
+        </div>
+        <p id="method-note" class="muted">Uses buy orders posted at the destination station, not orders posted elsewhere with a wider range.</p>
+        <button id="submit" disabled>Scan markets</button>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <progress id="scan-progress" aria-label="Current scan stage progress" aria-describedby="status" max="1" hidden></progress>
+    <p id="settings-warning" class="muted" role="status" hidden>Browser storage is unavailable or unreadable. Settings may not be restored.</p>
+  </section>
+  <section id="results" class="panel" aria-labelledby="results-title" hidden>
+    <div class="results-heading">
+      <div>
+        <h2 id="results-title">Hauling opportunities</h2>
+        <p id="result-count" class="muted" role="status"></p>
+      </div>
+      <div class="filters">
+        <label>Max. cargo (m&sup3;) <input id="cargo" type="number" min="0" step="any" placeholder="No limit"></label>
+        <label>Min. net profit (ISK) <input id="min-profit" type="number" min="0" step="any" placeholder="No minimum"></label>
+        <label>Sort by
+          <select id="sort">
+            <option value="score">Score</option>
+            <option value="profit">Net profit</option>
+            <option value="profit_density">ISK/m&sup3;</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <p class="muted">Buy cost, gross sell price, and net profit show haul totals with the per-unit amount ("each") beneath. 14-day price difference compares gross sale per unit with the destination region's volume-weighted average; values beyond &plusmn;100% are capped, and &mdash; means no history. Highest buy is the best posted buy order at the destination station, before fees. Totals of one million or more are abbreviated; hover for the exact value. Score = profitable units &divide; packaged m&sup3; per unit. Cargo filtering shows only complete hauls within the limit. Rows are independent estimates; orders may overlap.</p>
+    <p class="muted">Jumps count the shortest stargate route, not the safest. It may cross low- or null-sec. A dash means no route is available.</p>
+    <p id="navigation-warning" role="status" hidden></p>
+    <div class="table-wrap" role="region" aria-label="Hauling opportunities table">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Item</th><th scope="col">Buy at</th><th scope="col">Sell at</th><th scope="col">Jumps</th>
+            <th scope="col">Units</th><th scope="col" id="demand-header">Posted buy units</th>
+            <th scope="col">Cargo (m&sup3;)</th><th scope="col">Buy cost (ISK)</th>
+            <th scope="col" id="sell-price-header">Gross sale (ISK)</th><th scope="col">vs 14-day avg</th><th scope="col">Net profit (ISK)</th>
+            <th scope="col">Highest buy (ISK/unit)</th><th scope="col">Margin</th><th scope="col">ISK/m&sup3;</th><th scope="col">Score</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="empty" hidden>No hauls match the current filters.</p>
+    <nav id="pagination" aria-label="Result pages" hidden>
+      <button id="previous" type="button">Previous</button>
+      <span id="page"></span>
+      <button id="next" type="button">Next</button>
+    </nav>
+  </section>
+  <footer>Public NPC-station orders only. Estimates exclude hauling costs unless added to resale costs, and do not account for travel time or route safety.</footer>
+</main>
+</body>
+</html>

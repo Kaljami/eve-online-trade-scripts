@@ -7,11 +7,11 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from data_processing.hauling import Order, calculate_haul, find_candidates
-from data_processing.hauling_navigation import Navigation
-from data_retrieval.hauling_market import History, Market, MarketError, item_data, summarize_history
-from data_retrieval.hauling_sde import navigation_data, refresh_items
-from hauling_browser import create_app
+from eve_trade.hauling.calculation import Order, calculate_haul, find_candidates
+from eve_trade.hauling.navigation import Navigation
+from eve_trade.hauling.market import History, Market, MarketError, item_data, summarize_history
+from eve_trade.hauling.sde import navigation_data, refresh_items
+from eve_trade.web.hauling import create_app
 
 
 def order(station, region, price, units, *, buy=False, minimum=1, type_id=34, system_id=0):
@@ -60,7 +60,7 @@ class FixtureMarket(Market):
 class HaulingTest(TestCase):
     def setUp(self):
         navigation = Navigation({11: 0.45, 22: 0.01, 33: -0.02}, [(11, 22), (22, 33)])
-        mock = patch("hauling_browser.navigation_data", return_value=navigation)
+        mock = patch("eve_trade.web.hauling.navigation_data", return_value=navigation)
         self.addCleanup(mock.stop)
         self.mock_navigation = mock.start()
 
@@ -68,7 +68,7 @@ class HaulingTest(TestCase):
         market = FixtureMarket()
         client = create_app(market).test_client()
         request = {"regions": [1, 2, 3], "mode": "buy", "Minimum ISK/m3": 0, "Resale costs": 0}
-        with patch("hauling_browser.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})):
+        with patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})):
             expected = client.post("/api/hauls", json=request).get_json()["results"]
             response = client.post("/api/hauls/stream", json=request, buffered=True)
         self.assertEqual(response.status_code, 200)
@@ -96,12 +96,12 @@ class HaulingTest(TestCase):
 
     def test_missing_navigation_cache_is_reported_without_hiding_market_results(self):
         self.mock_navigation.side_effect = FileNotFoundError("missing navigation cache")
-        with patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})):
+        with patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})):
             response = create_app(FixtureMarket()).test_client().post("/api/hauls", json={
                 "regions": [1, 2], "mode": "buy", "Minimum ISK/m3": 0, "Resale costs": 0,
             })
         payload = response.get_json()
-        self.assertIn("python -m data_retrieval.hauling_sde", payload["navigation_warning"])
+        self.assertIn("python -m eve_trade.hauling.sde", payload["navigation_warning"])
         row, = payload["results"]
         self.assertIsNone(row["jumps"])
         self.assertIsNone(row["source_security"])
@@ -114,7 +114,7 @@ class HaulingTest(TestCase):
         self.assertEqual(invalid_events[-1]["type"], "error")
         self.assertIn("two", invalid_events[-1]["error"])
         with (
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
             patch.object(market, "orders", side_effect=MarketError("ESI unavailable")),
         ):
             failure = client.post("/api/hauls/stream", json={"regions": [1, 2], "mode": "buy"}, buffered=True)
@@ -136,7 +136,7 @@ class HaulingTest(TestCase):
         market = Market()
         regions = range(1, 21)
         with (
-            patch("data_retrieval.hauling_market.monotonic", return_value=899) as clock,
+            patch("eve_trade.hauling.market.monotonic", return_value=899) as clock,
             patch.object(market, "_request", return_value=([], 1)) as request,
         ):
             for region in regions:
@@ -157,8 +157,8 @@ class HaulingTest(TestCase):
         pair = (1, 34)
         progress = []
         with (
-            patch("data_retrieval.hauling_market.monotonic", return_value=899) as clock,
-            patch("data_retrieval.hauling_market.datetime") as utc_clock,
+            patch("eve_trade.hauling.market.monotonic", return_value=899) as clock,
+            patch("eve_trade.hauling.market.datetime") as utc_clock,
             patch.object(market, "_request", side_effect=[MarketError("Unavailable"), ([], 1), ([], 1)]) as request,
         ):
             utc_clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -187,32 +187,32 @@ class HaulingTest(TestCase):
         with TemporaryDirectory() as temp:
             cache = Path(temp) / "items.json"
             nav_cache = Path(temp) / "nav.json"
-            with patch("data_retrieval.hauling_sde.requests.get") as get:
+            with patch("eve_trade.hauling.sde.requests.get") as get:
                 get.return_value.__enter__.return_value.iter_content.return_value = [archive.getvalue()]
                 self.assertEqual(refresh_items(cache, map_destination=nav_cache), 2)
             navigation_data.cache_clear()
             self.addCleanup(navigation_data.cache_clear)
-            with patch("data_retrieval.hauling_sde.NAVIGATION_CACHE", nav_cache):
+            with patch("eve_trade.hauling.sde.NAVIGATION_CACHE", nav_cache):
                 nav = navigation_data()
                 self.assertEqual(nav.jumps({(11, 22), (22, 11)}), {(11, 22): 1})
                 self.assertEqual(nav.security(22), {"value": "0.0", "category": "null"})
             item_data.cache_clear()
             self.addCleanup(item_data.cache_clear)
-            with patch("data_retrieval.hauling_market.ITEM_CACHE", cache):
+            with patch("eve_trade.hauling.market.ITEM_CACHE", cache):
                 self.assertEqual(item_data(), ({587: "Rifter", 34: "Tritanium"}, {587: 2500, 34: 0.01}))
 
     def test_missing_official_cache_reports_refresh_command(self):
         with TemporaryDirectory() as temp:
             item_data.cache_clear()
             self.addCleanup(item_data.cache_clear)
-            with patch("data_retrieval.hauling_market.ITEM_CACHE", Path(temp) / "missing.json"):
-                with self.assertRaisesRegex(MarketError, r"python -m data_retrieval\.hauling_sde"):
+            with patch("eve_trade.hauling.market.ITEM_CACHE", Path(temp) / "missing.json"):
+                with self.assertRaisesRegex(MarketError, r"python -m eve_trade\.hauling\.sde"):
                     item_data()
 
     def test_buy_orders_account_for_depth_and_price_at_each_tier(self):
         market = FixtureMarket()
         client = create_app(market).test_client()
-        with patch("hauling_browser.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})):
+        with patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})):
             response = client.post("/api/hauls", json={
                 "regions": [1, 2, 3], "mode": "buy", "Minimum ISK/m3": 0, "Resale costs": 0
             })
@@ -236,7 +236,7 @@ class HaulingTest(TestCase):
         market = FixtureMarket()
         client = create_app(market).test_client()
         with (
-            patch("hauling_browser.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore", 35: "Module"}, {34: 2, 35: 0.1})),
             patch.object(market, "history", return_value={
                 (2, 34): History(0, 0, 0),
                 (3, 35): History(1, 2, 2),
@@ -253,7 +253,7 @@ class HaulingTest(TestCase):
     def test_buy_history_failure_is_reported(self):
         market = FixtureMarket()
         with (
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
             patch.object(market, "history", side_effect=MarketError("History unavailable")),
         ):
             response = create_app(market).test_client().post("/api/hauls", json={
@@ -294,7 +294,7 @@ class HaulingTest(TestCase):
         with (
             patch.object(market, "regions", return_value={1: "One", 3: "Three", domain: "Domain"}),
             patch.object(market, "history", side_effect=seven_day_history),
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
         ):
             response = client.post("/api/hauls", json={
                 "regions": [1, 3], "destination_system": amarr, "mode": "sell", "item": "ore",
@@ -322,7 +322,7 @@ class HaulingTest(TestCase):
         )
         with (
             patch.object(market, "regions", return_value={1: "One", forge: "The Forge"}),
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
         ):
             response = create_app(market).test_client().post("/api/hauls", json={
                 "regions": [1], "mode": "sell", "Minimum ISK/m3": 0, "Resale costs": 5,
@@ -341,7 +341,7 @@ class HaulingTest(TestCase):
         )
         with (
             patch.object(market, "regions", return_value={1: "One", forge: "The Forge"}),
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
         ):
             client = create_app(market).test_client()
             response = client.post("/api/hauls", json={
@@ -373,7 +373,7 @@ class HaulingTest(TestCase):
         invalid = client.post("/api/hauls", json={"regions": [1, 99], "mode": "buy"})
         self.assertEqual(invalid.status_code, 400)
         with (
-            patch("hauling_browser.item_data", return_value=({34: "Ore"}, {34: 2})),
+            patch("eve_trade.web.hauling.item_data", return_value=({34: "Ore"}, {34: 2})),
             patch.object(market, "orders", side_effect=MarketError("ESI unavailable")),
         ):
             failure = client.post("/api/hauls", json={"regions": [1, 2], "mode": "buy"})

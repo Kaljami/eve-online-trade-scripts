@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eve-trade"
+version = "0.1.0"
+description = "EVE Online market tools: ad-hoc CLI, web apps and scheduled jobs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "aiohttp>=3.10,<4",
+    "discord.py>=2.4,<3",
+    "mysql-connector-python>=9,<10",
+    "nest-asyncio>=1.6,<2",
+    "pandas>=2.2,<3",
+    "PyMySQL[rsa]>=1.1,<2",
+    "python-dotenv>=1,<2",
+    "PyYAML>=6,<7",
+    "redis>=5,<7",
+    "requests>=2.32,<3",
+    "requests-oauthlib>=2,<3",
+    "SQLAlchemy>=2.0,<3",
+    "tqdm>=4.66,<5",
+]
+
+[project.optional-dependencies]
+cli = ["pynput", "pyperclip", "recordclass"]
+web = ["Flask>=3,<4"]
+jobs = ["influxdb>=5.3,<6", "sqlparse>=0.5"]
+server = ["gunicorn>=23,<24"]
+test = ["pytest>=8"]
+all = ["eve-trade[cli,web,jobs,test]"]
+
+[project.scripts]
+eve-trade = "eve_trade.cli.main:main"
+eve-web = "eve_trade.web.__main__:main"
+eve-job = "eve_trade.jobs.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["eve_trade*"]
+
+[tool.setuptools.package-data]
+eve_trade = ["cli/*.css", "web/templates/**/*", "web/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
